@@ -1,5 +1,14 @@
 # Changelog
 
+## v1.0.3 (2026-12-23)
+
+- Schedule update: since 2026-12-08 the Latest league (San Siro) starts turnus 3, 4, 7 and 8 one
+  hour earlier (10:20, 12:30, 18:10 and 20:20). With the old schedule these blocks were stored
+  without a turnus and a session, so queries filtered by turnus or session left them out. The
+  server reclassifies the stored matches on the first start after the update.
+- The era log has the change as a new event, so the tools warn when a query window crosses
+  2026-12-08 at San Siro.
+
 ## v1.0.2 (2026-11-04)
 
 - The server instructions now tell the assistant to answer only what was asked, using the numbers

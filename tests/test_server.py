@@ -135,7 +135,7 @@ def test_player_form():
 
 def test_data_notes():
     r = call("data_notes")
-    assert r["current_era"] == "FC26" and len(r["events"]) == 8
+    assert r["current_era"] == "FC26" and len(r["events"]) == 9
     assert r["venues"]["Anfield"]["format"] == "12min"
     sb = r["venues"]["Stamford Bridge"]
     assert sb["schedule_history"][0] == "2025-11-11" and sb["blocks"][7] == {"turnus": 8, "start": "21:40", "session": "night"}

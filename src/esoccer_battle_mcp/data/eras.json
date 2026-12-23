@@ -20,6 +20,8 @@
     {"date": "2026-09-22", "venues": ["San Siro", "Bernabeu"],
      "description": "Latest league afternoon blocks moved from Bernabeu to San Siro."},
     {"date": "2026-10-16", "venues": ["San Siro"],
-     "description": "Latest league expanded to 8 blocks (turnus 1-8) with earlier morning starts."}
+     "description": "Latest league expanded to 8 blocks (turnus 1-8) with earlier morning starts."},
+    {"date": "2026-12-08", "venues": ["San Siro"],
+     "description": "Latest league schedule shift: turnus 3, 4, 7 and 8 start one hour earlier."}
   ]
 }

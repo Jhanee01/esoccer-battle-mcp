@@ -48,6 +48,11 @@ def test_one_block_per_turnus_per_day(sched, tournaments):
     ("Old Trafford", "2026-10-28", "21:55", 8, "night"),
     ("Wembley", "2026-10-28", "04:50", 11, "night"),
     ("San Siro", "2026-10-28", "21:20", 8, "afternoon"),          # Latest T8 = afternoon
+    ("San Siro", "2026-12-07", "11:20", 3, "day"),                # az utolsó nap a régi kezdésekkel
+    ("San Siro", "2026-12-08", "10:20", 3, "day"),                # 12-08-tól T3, T4, T7, T8 egy órával korábban
+    ("San Siro", "2026-12-08", "12:30", 4, "day"),
+    ("San Siro", "2026-12-08", "18:10", 7, "afternoon"),
+    ("San Siro", "2026-12-08", "20:20", 8, "afternoon"),
     ("Bernabeu", "2026-09-01", "17:14", 6, "afternoon"),
     ("Anfield", "2026-10-28", "06:00", 1, "day"),
     ("Anfield", "2026-10-28", "21:20", 6, "afternoon"),
@@ -65,6 +70,7 @@ def test_unknown_or_out_of_range(sched):
     assert sched.classify("Hillsborough", "2026-10-28", "10:00") == (None, None)
     assert sched.classify("Bernabeu", "2026-10-01", "14:40") == (None, None)   # ig: 2026-09-21
     assert sched.classify("Wembley", "2026-10-28", "12:35") == (None, None)    # két turnus között
+    assert sched.classify("San Siro", "2026-12-08", "21:20") == (None, None)   # a régi T8 kezdés már nem él
 
 
 def test_battle_day():
@@ -84,6 +90,8 @@ def test_notes(sched):
     assert any("2026-08-05" in n for n in notes)
     assert any("2026-08-04" in n for n in notes)
     assert sched.notes_for("2026-10-20", "2026-10-28", "Wembley") == []
+    assert any("2026-12-08" in n for n in sched.notes_for("2026-12-01", "2026-12-20", "San Siro"))
+    assert sched.notes_for("2026-12-01", "2026-12-20", "Wembley") == []
     assert sched.current_era()["id"] == "FC26"
 
 
