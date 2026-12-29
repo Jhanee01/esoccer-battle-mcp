@@ -28,12 +28,23 @@ WRITES_FILE = {"readOnlyHint": False, "destructiveHint": False, "idempotentHint"
 SYNCER: Syncer | None = None
 
 
+def _use_schedule(sched: Schedule) -> None:
+    """Átváltás egy újabb menetrendre; a háttérszál futás közben is hívja, újraindítás nem kell."""
+    global SCHED
+    SCHED = sched
+
+
 @lifespan
 async def background_sync(server):
     """A háttér-gyűjtés a szerverrel együtt indul és áll le (ESOCCER_BATTLE_NO_SYNC=1 kikapcsolja)."""
     global SYNCER
+    conn = db.connect()
+    try:
+        _use_schedule(updates.newest_schedule(conn, SCHED))   # az adatbázisban újabb is lehet a csomagénál
+    finally:
+        conn.close()
     if os.environ.get("ESOCCER_BATTLE_NO_SYNC") != "1":
-        SYNCER = Syncer(SCHED, FIRST_DAY, db.connect)
+        SYNCER = Syncer(SCHED, FIRST_DAY, db.connect, on_schedule=_use_schedule)
         SYNCER.start()
     try:
         yield {}
@@ -107,8 +118,8 @@ def _frame(conn, applied: dict, sample_size: int, lo: str | None, hi: str | None
                      "see sync_status.")
     upd = updates.status(conn)
     if upd["update_available"]:
-        notes.append(f"A newer esoccer-battle-mcp version ({upd['latest_release']}) is available; "
-                     "see sync_status for the release notes and how to update.")
+        notes.append(f"A newer esoccer-battle-mcp version ({upd['latest_release']}) is available: "
+                     "restarting the MCP client installs it; see sync_status for the release notes.")
     return {"sample_size": sample_size, "filters_applied": applied, "coverage": cov,
             "stale": stale, "notes": notes + (extra_notes or [])}
 
@@ -565,8 +576,9 @@ def data_notes(venue: Venue = None) -> dict:
 
 @mcp.tool(annotations=READ_ONLY)
 def sync_status() -> dict:
-    """State of the local database: freshness, coverage, unknown venues, unmatched blocks and
-    the last error. Use when data freshness is in doubt or a response was marked stale."""
+    """State of the local database: freshness, coverage, unknown venues, unmatched blocks, the
+    schedule revision in use and the last error. Use when data freshness is in doubt or a response
+    was marked stale."""
     conn = db.connect()
     try:
         latest = conn.execute("SELECT start_utc, venue FROM matches ORDER BY start_utc DESC LIMIT 1").fetchone()
@@ -588,6 +600,10 @@ def sync_status() -> dict:
             "snapshot": {"last_complete_day": db.get_meta(conn, "snapshot_day"),
                          "loaded_at": db.get_meta(conn, "snapshot_loaded_at")},
             "stale": _is_stale(conn),
+            "schedule": {**{name.removesuffix(".json"): {"revision": SCHED.revisions[name],
+                                                         "source": SCHED.sources[name]}
+                            for name in SCHED.revisions},
+                         "last_check": db.get_meta(conn, "last_schedule_check")},
             "unknown_venues": [dict(r) for r in conn.execute("SELECT * FROM unknown_venues")
                                if r["venue"] not in SCHED.ignored_venues],
             "unmatched_blocks": [dict(r) for r in unmatched],

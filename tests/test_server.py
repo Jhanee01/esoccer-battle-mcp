@@ -4,7 +4,7 @@ import pytest
 from fastmcp import Client
 from fastmcp.exceptions import ToolError
 
-from esoccer_battle_mcp import db
+from esoccer_battle_mcp import db, schedule, server
 from esoccer_battle_mcp.server import mcp
 
 ROWS = [
@@ -231,3 +231,26 @@ def test_sync_status():
     assert r["matches_total"] == 4
     assert r["matches_by_venue"] == {"Wembley": 3, "Anfield": 1}
     assert r["latest_match"]["kickoff_local"] == "2026-10-28 07:00"
+
+
+def test_sync_status_reports_the_schedule_in_use():
+    r = call("sync_status")["schedule"]
+    assert r["menetrend"] == {"revision": server.SCHED.revisions["menetrend.json"], "source": "bundled"}
+    assert r["eras"]["source"] == "bundled" and "last_check" in r
+
+
+def test_newer_schedule_in_the_database_is_used(monkeypatch):
+    import json
+    monkeypatch.setattr(server, "SCHED", server.SCHED)            # a teszt végén vissza a csomagbelire
+    data = json.loads(schedule._read("eras.json"))
+    data["revision"] += 1
+    data["events"].append({"date": "2026-10-28", "venues": ["Wembley"], "description": "Test event."})
+    conn = db.connect()
+    db.set_meta(conn, "data_eras.json", json.dumps(data))
+    conn.close()
+    status = call("sync_status")["schedule"]
+    assert status["eras"] == {"revision": data["revision"], "source": "database"}
+    assert status["menetrend"]["source"] == "bundled"
+    assert any(e["description"] == "Test event." for e in call("data_notes")["events"])
+    notes = call("query_matches", {"venue": "Wembley"})["notes"]
+    assert any("Test event." in n for n in notes)

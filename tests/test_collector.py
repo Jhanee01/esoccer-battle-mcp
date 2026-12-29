@@ -156,3 +156,46 @@ def test_other_process_can_write_during_fetch(tmp_path, fake_api, monkeypatch):
     monkeypatch.setattr(api, "matches_of", matches_of)
     collector.fetch_day(conn, Schedule.load(), "2026-10-28")
     assert writes == ["ok"]
+
+
+def test_syncer_switches_to_a_newer_schedule_while_running(tmp_path, fake_api, monkeypatch):
+    import json
+    import time
+    from esoccer_battle_mcp import schedule
+    monkeypatch.setattr(collector.Syncer, "RECENT_EVERY_S", 0.2)
+    monkeypatch.setattr(collector, "today_battle_day", lambda: "2026-10-29")
+    path = tmp_path / "n.db"
+    seen = []
+    syncer = collector.Syncer(Schedule.load(), "2026-10-28", lambda: db.connect(path), on_schedule=seen.append)
+    syncer.start()
+    conn = db.connect(path)
+
+    def wait_for(condition):
+        deadline = time.monotonic() + 20
+        while time.monotonic() < deadline:
+            if condition():
+                return True
+            time.sleep(0.05)
+        return False
+
+    def turnus_of(match_id):
+        row = conn.execute("SELECT turnus FROM matches WHERE id = ?", (match_id,)).fetchone()
+        return row["turnus"] if row else "missing"
+
+    try:
+        assert wait_for(lambda: turnus_of(11) == 1)               # 07:00 = Wembley T1 a csomag szerint
+        assert seen == []
+        # újabb menetrend kerül az adatbázisba (ahogy a letöltés tenné): a Wembley T1 08:00-ra megy
+        data = json.loads(schedule._read("menetrend.json"))
+        data["revision"] += 1
+        data["palyak"]["Wembley"]["menetrend"][-1]["turnusok"]["1"] = "08:00"
+        db.set_meta(conn, "data_menetrend.json", json.dumps(data))
+        assert wait_for(lambda: turnus_of(11) is None)            # a 07:00-s blokk már nem illeszkedik
+    finally:
+        syncer.close()
+        syncer.thread.join(5)
+    assert not syncer.thread.is_alive()
+    assert [s.revisions["menetrend.json"] for s in seen] == [data["revision"]]
+    assert seen[0].sources["menetrend.json"] == "database"
+    assert db.get_meta(conn, "menetrend_hash") == seen[0].digest
+    assert turnus_of(41) == 9                                     # a többi blokk változatlan

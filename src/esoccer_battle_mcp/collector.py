@@ -184,8 +184,9 @@ class Syncer:
 
     RECENT_EVERY_S = 180
 
-    def __init__(self, sched: Schedule, first_day: str, connect):
+    def __init__(self, sched: Schedule, first_day: str, connect, on_schedule=None):
         self.sched, self.first_day, self.connect = sched, first_day, connect
+        self.on_schedule = on_schedule          # a szerver ezen át értesül a menetrend-váltásról
         self.stop = threading.Event()
         self.thread = threading.Thread(target=self._run, name="esoccer-battle-sync", daemon=True)
         self.owner = f"{os.getpid()}-{id(self)}"
@@ -213,7 +214,21 @@ class Syncer:
     def close(self) -> None:
         self.stop.set()
 
+    def _sync_schedule(self, conn) -> None:
+        """A legfrissebb menetrend használata: a gyűjtő letölti a repóból (óránként), minden folyamat
+        átveszi az adatbázisból az újabbat, és a gyűjtő újrasorolja vele a tárolt meccseket."""
+        if self.is_collector:
+            updates.fetch_schedule(conn)
+        newest = updates.newest_schedule(conn, self.sched)
+        if newest is not self.sched:
+            self.sched = newest
+            if self.on_schedule:
+                self.on_schedule(newest)
+        if self.is_collector:
+            reclassify(conn, self.sched)
+
     def _refresh_recent(self, conn) -> None:
+        self._sync_schedule(conn)
         today = today_battle_day()
         yesterday = (date.fromisoformat(today) - timedelta(days=1)).isoformat()
         try:
@@ -228,17 +243,18 @@ class Syncer:
     def _run(self) -> None:
         conn = self.connect()
         try:
+            self._sync_schedule(conn)
             reclassify(conn, self.sched)
             while not self.stop.is_set():
                 self.is_collector = take_lease(conn, self.owner)
+                self._sync_schedule(conn)
                 if not self.is_collector:          # egy másik kliens folyamata gyűjt
                     self.stop.wait(LEASE_S / 2)
                     continue
                 if not self._bootstrapped:          # első indulás: adat-csomag, ha sok nap hiányzik
                     snapshot.bootstrap(conn, self.first_day, today_battle_day())
-                    reclassify(conn, self.sched)
                     self._bootstrapped = True
-                self._refresh_recent(conn)
+                self._refresh_recent(conn)          # menetrend-egyeztetés + újrasorolás is itt
                 todo = [d for d in missing_days(conn, self.first_day, today_battle_day())
                         if d < (date.fromisoformat(today_battle_day()) - timedelta(days=1)).isoformat()]
                 self.backfill_running = bool(todo)
