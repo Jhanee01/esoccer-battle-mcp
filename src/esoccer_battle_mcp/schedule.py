@@ -1,4 +1,8 @@
-"""Battle day, turnus, session and format classification from the bundled schedule files."""
+"""Battle day, turnus, session and format classification from the schedule files.
+
+Two data files drive it: menetrend.json (block schedule) and eras.json (era log). A copy ships in
+the package; a newer copy can arrive in the database (see updates.newest_schedule). Per file the
+copy with the higher `revision` is used."""
 
 import hashlib
 import json
@@ -12,8 +16,16 @@ DAY_START_MIN = 6 * 60          # 06:00 előtti idő az előző Battle-naphoz ta
 TOLERANCE_MIN = 10              # ennél nagyobb eltérés = menetrend-változás, jelezni kell
 DST_SHIFT_MIN = 60              # óraátállítás éjszakáján a hajnali blokkok egy órával elcsúsznak
 FORMATS = {"8p": "8min", "12p": "12min"}
+SESSIONS = ("day", "afternoon", "night")
+SCHEMA = 1                      # a két adatfájl szerkezetének verziója, amit ez a kód olvasni tud
+FILES = ("menetrend.json", "eras.json")
 
 _NAME_DATE = re.compile(r"(\d{4}-\d{2}-\d{2})\s*$")
+_HHMM = re.compile(r"^([01]\d|2[0-3]):[0-5]\d$")
+
+
+class ScheduleError(ValueError):
+    """Olyan adatfájl, amit ez a verzió nem tud használni (hibás, vagy más a szerkezete)."""
 
 
 def _read(name: str) -> bytes:
@@ -50,21 +62,88 @@ def battle_day(tournament_name: str | None, start_local: datetime) -> str:
     return d.isoformat()
 
 
+def _check_menetrend(d: dict) -> None:
+    groups = d["napszak_turnus"]
+    for group in groups.values():
+        for session in group.values():
+            if session not in SESSIONS:
+                raise ValueError(f"unknown session {session!r}")
+    if not d["palyak"]:
+        raise ValueError("no venues")
+    for name, venue in d["palyak"].items():
+        FORMATS[venue["formatum"]]
+        group = groups[venue["turnus_csoport"]]
+        starts = [date.fromisoformat(e["tol"]) for e in venue["menetrend"]]
+        if not starts or starts != sorted(starts):
+            raise ValueError(f"{name}: schedule entries are missing or not in date order")
+        for entry in venue["menetrend"]:
+            if entry.get("ig"):
+                date.fromisoformat(entry["ig"])
+            for turnus, hhmm in entry["turnusok"].items():
+                group[str(int(turnus))]
+                if not _HHMM.match(hhmm):
+                    raise ValueError(f"{name}: {hhmm!r} is not HH:MM")
+    if not all(isinstance(v, str) for v in d.get("kihagyott_palyak", [])):
+        raise ValueError("kihagyott_palyak must be a list of venue names")
+
+
+def _check_eras(d: dict) -> None:
+    if not d["eras"]:
+        raise ValueError("no eras")
+    for era in d["eras"]:
+        date.fromisoformat(era["from"])
+        if era.get("to"):
+            date.fromisoformat(era["to"])
+        if not (isinstance(era["id"], str) and isinstance(era["description"], str)):
+            raise ValueError("era id and description must be text")
+    for event in d["events"]:
+        date.fromisoformat(event["date"])
+        if event.get("until"):
+            date.fromisoformat(event["until"])
+        if not (isinstance(event["description"], str) and isinstance(event["venues"], list)
+                and all(isinstance(v, str) for v in event["venues"])):
+            raise ValueError("event description must be text and venues a list of names")
+
+
+def parse(name: str, raw: bytes) -> dict:
+    """Egy adatfájl beolvasása és ellenőrzése. ScheduleError, ha ez a verzió nem tudja használni —
+    így egy hibás letöltés soha nem ronthatja el a besorolást."""
+    try:
+        data = json.loads(raw)
+    except ValueError as e:
+        raise ScheduleError(f"{name} is not valid JSON: {e}") from e
+    if not isinstance(data, dict) or data.get("schema") != SCHEMA:
+        found = data.get("schema") if isinstance(data, dict) else None
+        raise ScheduleError(f"{name} has schema {found!r} but this server version reads schema {SCHEMA}; "
+                            "restart your MCP client to get the newest server version")
+    if type(data.get("revision")) is not int:
+        raise ScheduleError(f"{name} has no integer revision")
+    try:
+        (_check_menetrend if name == "menetrend.json" else _check_eras)(data)
+    except (KeyError, TypeError, ValueError, AttributeError) as e:
+        raise ScheduleError(f"{name} has an unexpected structure: {e!r}") from e
+    return data
+
+
 class Schedule:
-    def __init__(self, menetrend: dict, eras: dict, digest: str):
+    def __init__(self, raw: dict[str, bytes], sources: dict[str, str] | None = None):
+        """raw: a két adatfájl nyers tartalma; sources: fájlonként 'bundled' vagy 'database'."""
+        menetrend, eras = parse("menetrend.json", raw["menetrend.json"]), parse("eras.json", raw["eras.json"])
+        self.raw = dict(raw)
+        self.sources = dict(sources or dict.fromkeys(FILES, "bundled"))
+        self.revisions = {"menetrend.json": menetrend["revision"], "eras.json": eras["revision"]}
         self.venues = menetrend["palyak"]
         self.ignored_venues = set(menetrend.get("kihagyott_palyak", []))
         self.session_map = menetrend["napszak_turnus"]
         self.eras = eras["eras"]
         self.events = eras["events"]
-        self.digest = digest
+        # sorvég-független: Windowson a git CRLF-fel, Linuxon LF-fel teszi ki ugyanazt a fájlt
+        self.digest = hashlib.sha256(raw["menetrend.json"].replace(b"\r\n", b"\n")).hexdigest()
 
     @classmethod
     def load(cls) -> "Schedule":
-        raw = _read("menetrend.json")
-        # sorvég-független: Windowson a git CRLF-fel, Linuxon LF-fel teszi ki ugyanazt a fájlt
-        digest = hashlib.sha256(raw.replace(b"\r\n", b"\n")).hexdigest()
-        return cls(json.loads(raw), json.loads(_read("eras.json")), digest)
+        """A csomagban lévő példány."""
+        return cls({name: _read(name) for name in FILES})
 
     def format_of(self, venue: str) -> str | None:
         v = self.venues.get(venue)

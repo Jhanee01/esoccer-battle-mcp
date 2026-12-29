@@ -7,7 +7,7 @@ import time
 from datetime import date, datetime, timedelta
 from pathlib import Path
 
-from .schedule import DAY_START_MIN, TZ, Schedule
+from .schedule import DAY_START_MIN, SESSIONS, TZ, Schedule
 
 SCHEMA_VERSION = 1
 
@@ -42,7 +42,6 @@ CREATE TABLE IF NOT EXISTS unknown_venues (
 CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT);
 """
 
-SESSIONS = ("day", "afternoon", "night")
 FORMATS = ("8min", "12min")
 _DAY = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 _HHMM = re.compile(r"^([01]\d|2[0-3]):[0-5]\d$")

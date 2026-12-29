@@ -1,11 +1,15 @@
+import copy
 import csv
+import hashlib
+import json
 from collections import Counter
 from datetime import datetime
 from pathlib import Path
 
 import pytest
 
-from esoccer_battle_mcp.schedule import Schedule, battle_day
+from esoccer_battle_mcp import schedule
+from esoccer_battle_mcp.schedule import Schedule, ScheduleError, battle_day, parse
 
 FIXTURE = Path(__file__).parent / "fixtures" / "tournaments_since_2025-11-11.csv"
 
@@ -101,3 +105,63 @@ def test_digest_ignores_line_endings(monkeypatch):
     lf = Schedule.load().digest
     monkeypatch.setattr(schedule, "_read", lambda n: real(n).replace(b"\r\n", b"\n").replace(b"\n", b"\r\n"))
     assert Schedule.load().digest == lf
+
+
+# Őr: a futó szerverek a letöltött adatfájlt csak akkor veszik át, ha a `revision`-je nagyobb.
+# Ha ez a teszt megbukik, a fájl tartalma változott: emeld a fájl `revision`-jét eggyel, és írd át
+# itt a hozzá tartozó két értéket.
+PINNED = {
+    "menetrend.json": (1, "bd9f05ccb7ad1eb79afd9dac1a3be2482b8260b2edc71ed4fe7b4f7303e7682b"),
+    "eras.json": (1, "6731b83d0037ed24df5e7e01cc2976c9718672af8b7a399dbbf8cc1c77e9de7a"),
+}
+
+
+@pytest.mark.parametrize("name", schedule.FILES)
+def test_data_change_needs_a_revision_bump(sched, name):
+    digest = hashlib.sha256(sched.raw[name].replace(b"\r\n", b"\n")).hexdigest()
+    assert (sched.revisions[name], digest) == PINNED[name], (
+        f"{name} changed: raise its 'revision' by one and update PINNED in this test")
+
+
+def test_bundled_files_are_marked_as_bundled(sched):
+    assert sched.sources == {"menetrend.json": "bundled", "eras.json": "bundled"}
+
+
+def _changed(name, change):
+    data = copy.deepcopy(json.loads(schedule._read(name)))
+    change(data)
+    return json.dumps(data).encode()
+
+
+@pytest.mark.parametrize("name,raw,message", [
+    ("menetrend.json", b"{not json", "not valid JSON"),
+    ("menetrend.json", b"[1, 2]", "schema None"),
+    ("menetrend.json", _changed("menetrend.json", lambda d: d.update(schema=2)), "schema 2"),
+    ("menetrend.json", _changed("menetrend.json", lambda d: d.pop("revision")), "revision"),
+    ("menetrend.json", _changed("menetrend.json", lambda d: d.update(revision="7")), "revision"),
+    ("menetrend.json", _changed("menetrend.json", lambda d: d.update(palyak={})), "no venues"),
+    ("menetrend.json", _changed("menetrend.json", lambda d: d.pop("napszak_turnus")), "unexpected structure"),
+    ("menetrend.json", _changed("menetrend.json",
+                                lambda d: d["palyak"]["Wembley"].update(formatum="20p")), "unexpected structure"),
+    ("menetrend.json", _changed("menetrend.json",
+                                lambda d: d["palyak"]["Wembley"]["menetrend"][-1]["turnusok"].update({"1": "7:00"})),
+     "not HH:MM"),
+    ("menetrend.json", _changed("menetrend.json",
+                                lambda d: d["palyak"]["Wembley"]["menetrend"][-1]["turnusok"].update({"12": "06:10"})),
+     "unexpected structure"),                                   # a 8p csoportban nincs 12. turnus
+    ("menetrend.json", _changed("menetrend.json", lambda d: d["palyak"]["Wembley"]["menetrend"].reverse()),
+     "date order"),
+    ("menetrend.json", _changed("menetrend.json", lambda d: d["napszak_turnus"]["8p"].update({"1": "dawn"})),
+     "unknown session"),
+    ("eras.json", _changed("eras.json", lambda d: d.update(eras=[])), "no eras"),
+    ("eras.json", _changed("eras.json", lambda d: d.pop("events")), "unexpected structure"),
+    ("eras.json", _changed("eras.json", lambda d: d["events"][0].update(date="soon")), "unexpected structure"),
+])
+def test_parse_rejects_unusable_files(name, raw, message):
+    with pytest.raises(ScheduleError, match=message):
+        parse(name, raw)
+
+
+def test_parse_accepts_a_newer_revision():
+    raw = _changed("menetrend.json", lambda d: d.update(revision=d["revision"] + 1))
+    assert parse("menetrend.json", raw)["revision"] == PINNED["menetrend.json"][0] + 1
