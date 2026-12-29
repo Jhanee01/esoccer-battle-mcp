@@ -370,7 +370,7 @@ wheels = [
 
 [[package]]
 name = "esoccer-battle-mcp"
-version = "1.0.3"
+version = "1.1.0"
 source = { editable = "." }
 dependencies = [
     { name = "fastmcp" },

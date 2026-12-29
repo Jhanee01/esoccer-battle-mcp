@@ -1,0 +1,76 @@
+name: release
+
+# A version tag (vX.Y.Z) publishes the package to PyPI and then creates the GitHub release.
+# Clients run `uvx esoccer-battle-mcp@latest`, so the new version reaches users at their next
+# client start. The GitHub release comes last: it is what tells running servers about the update.
+
+on:
+  push:
+    tags:
+      - "v[0-9]+.[0-9]+.[0-9]+"
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    env:
+      ESOCCER_BATTLE_NO_UPDATE_CHECK: "1"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@v6
+      - name: Tests
+        run: uv run pytest -q
+      - name: The tag must match the package version
+        run: |
+          version="$(uv run python -c 'import esoccer_battle_mcp; print(esoccer_battle_mcp.__version__)')"
+          if [ "v$version" != "$GITHUB_REF_NAME" ]; then
+            echo "Tag $GITHUB_REF_NAME does not match the package version $version"
+            exit 1
+          fi
+      - name: Build
+        run: uv build
+      - name: Smoke test (the wheel carries its data files and the entry point)
+        run: |
+          uv run --isolated --no-project --with dist/*.whl python -c "from esoccer_battle_mcp.schedule import Schedule; from esoccer_battle_mcp.server import main; print(Schedule.load().revisions)"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dist
+          path: dist/
+
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: pypi
+      url: https://pypi.org/project/esoccer-battle-mcp/
+    permissions:
+      id-token: write          # PyPI Trusted Publishing: no token is stored anywhere
+    steps:
+      - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: dist
+          path: dist/
+      - name: Publish to PyPI
+        run: uv publish
+
+  github-release:
+    needs: publish
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Create the release with this version's CHANGELOG section as notes
+        run: |
+          awk -v tag="$GITHUB_REF_NAME" '$1 == "##" { on = ($2 == tag); next } on' CHANGELOG.md > notes.md
+          test -s notes.md || { echo "No CHANGELOG section for $GITHUB_REF_NAME"; exit 1; }
+          gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1 || \
+            gh release create "$GITHUB_REF_NAME" --title "$GITHUB_REF_NAME" --notes-file notes.md --verify-tag

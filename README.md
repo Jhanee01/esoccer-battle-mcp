@@ -15,7 +15,9 @@ shows how they would have done.
 ## Install
 
 You need [uv](https://docs.astral.sh/uv/getting-started/installation/). That is all: on first start uv
-downloads Python and the server itself.
+downloads Python and the server itself. The command is the same in every client:
+`uvx esoccer-battle-mcp@latest`. The `@latest` part keeps the server up to date: each time the client
+starts, uv runs the newest release.
 
 ### Claude Desktop
 
@@ -26,7 +28,7 @@ Settings → Developer → Edit Config, then add this to `claude_desktop_config.
   "mcpServers": {
     "esoccer-battle": {
       "command": "uvx",
-      "args": ["--from", "git+https://github.com/Jhanee01/esoccer-battle-mcp@v1.0.3", "esoccer-battle-mcp"]
+      "args": ["esoccer-battle-mcp@latest"]
     }
   }
 }
@@ -38,7 +40,7 @@ Windows, `which uvx` on macOS shows it).
 ### Claude Code
 
 ```
-claude mcp add -s user esoccer-battle -- uvx --from git+https://github.com/Jhanee01/esoccer-battle-mcp@v1.0.3 esoccer-battle-mcp
+claude mcp add -s user esoccer-battle -- uvx esoccer-battle-mcp@latest
 ```
 
 ### Codex
@@ -48,7 +50,7 @@ Add this to `~/.codex/config.toml`:
 ```toml
 [mcp_servers.esoccer-battle]
 command = "uvx"
-args = ["--from", "git+https://github.com/Jhanee01/esoccer-battle-mcp@v1.0.3", "esoccer-battle-mcp"]
+args = ["esoccer-battle-mcp@latest"]
 required = true
 ```
 
@@ -80,7 +82,7 @@ them collects, the others read the same database.
 - "Is Ganger_29 in form? Compare their last 20 matches with the 20 before."
 - "Export every San Siro match from last week to CSV."
 
-![Asking Claude Code for a head-to-head: the server is called and the answer comes back as a table](docs/demo.gif)
+![Asking Claude Code for a head-to-head: the server is called and the answer comes back as a table](https://raw.githubusercontent.com/Jhanee01/esoccer-battle-mcp/main/docs/demo.gif)
 
 ## How it works
 
@@ -89,6 +91,7 @@ flowchart LR
     API[Battle public JSON API] --> C[collector<br/>live sync + backfill]
     S[(GitHub release<br/>data snapshot)] --> C
     C --> DB[(SQLite<br/>~/.esoccer-battle-mcp/battle.db)]
+    G[(GitHub main<br/>schedule + eras)] --> M
     M[schedule + eras<br/>menetrend.json, eras.json] --> Q
     DB --> Q[stats / test_rule]
     Q --> MCP[MCP server<br/>9 tools]
@@ -112,8 +115,11 @@ seconds instead of hours.
   short-lived lease in the database decides which one collects; the others only read, and one of
   them takes over if the collector stops.
 - **The schedule is data.** Sessions and turnus come from a block schedule versioned in the repo,
-  not from the clock. When the league changes its schedule, a release updates the classification
-  instead of matches quietly landing in the wrong session.
+  not from the clock. When the league changes its schedule, the file changes in the repo, running
+  servers download it within the hour and reclassify the stored matches, instead of matches
+  quietly landing in the wrong session.
+- **Updates need no action.** The client command asks for the newest release at every start, and
+  schedule changes arrive while the server runs. Nobody has to edit a config to stay current.
 - **No tips included.** The server ships without tips, odds or strategies. It tells you how an idea
   would have done; the idea is yours.
 
@@ -139,13 +145,23 @@ result is what the rule would really have done at the time, not what it looks li
 
 ## Updating
 
-When a new version is out, `sync_status` shows it with the release notes, and every answer carries a
-short note about it. To update, change the version in your client config (for example `@v1.0.3` →
-`@v1.1.0`) and restart the client. Your local data stays.
+There is nothing to do.
 
-Updates also bring schedule and era changes: new leagues, new block times, a new game version. Without
-them, matches after such a change can end up in the wrong session or turnus, so update when you are told
-to.
+- **The server.** With `uvx esoccer-battle-mcp@latest` in the config, every client start runs the
+  newest release. If a new version comes out while the client is open, `sync_status` shows it with
+  the release notes and every answer carries a short note; restart the client to get it.
+- **The schedule.** New block times, leagues and era events arrive without a release and without a
+  restart. The server checks the repository every hour, and when the schedule changed it
+  reclassifies the stored matches.
+
+Your local data stays in both cases.
+
+**Coming from v1.0.x?** Your config still names a fixed version
+(`--from git+https://...@v1.0.3`). Replace the command once with the one in [Install](#install).
+From then on updates are automatic.
+
+**Want to stay on one version?** Write `esoccer-battle-mcp@1.1.0` instead of
+`esoccer-battle-mcp@latest`. Schedule updates still arrive.
 
 ## Settings
 
@@ -154,7 +170,7 @@ to.
 | `ESOCCER_BATTLE_DB` | Use this database path instead of `~/.esoccer-battle-mcp/battle.db` |
 | `ESOCCER_BATTLE_NO_SYNC=1` | Do not collect; only answer from the existing database |
 | `ESOCCER_BATTLE_NO_SNAPSHOT=1` | Never download the snapshot; fetch everything from the API |
-| `ESOCCER_BATTLE_NO_UPDATE_CHECK=1` | Do not check GitHub for new versions |
+| `ESOCCER_BATTLE_NO_UPDATE_CHECK=1` | Do not check GitHub for new versions or schedule updates |
 
 ## Data source and limits
 
@@ -164,7 +180,8 @@ to.
   Etihad (12 min). Not collected: Hillsborough, and Emirates Stadium (a weekend-only "World Cup B"
   special event with 2-match tournaments, from 2026-06-19 to 2026-07-26).
 - Session and turnus come from a block schedule maintained in this repo (`src/esoccer_battle_mcp/data/menetrend.json`), not
-  from the clock. When the Battle changes its schedule, the next release fixes the classification.
+  from the clock. When the Battle changes its schedule, the file is updated in the repo and running
+  servers pick it up within the hour.
 - Past results do not guarantee future ones. Bet responsibly, and only where it is legal for you.
 
 ## License

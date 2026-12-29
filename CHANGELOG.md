@@ -1,5 +1,24 @@
 # Changelog
 
+## v1.1.0 (2026-12-29)
+
+The server now keeps itself up to date.
+
+- Install and update from PyPI. The client command is `uvx esoccer-battle-mcp@latest` in Claude
+  Desktop, Claude Code and Codex. Every client start runs the newest release, and git is no longer
+  needed on the computer.
+- **If you installed an earlier version, change your client config once:** replace
+  `uvx --from git+https://github.com/Jhanee01/esoccer-battle-mcp@v1.0.x esoccer-battle-mcp` with
+  `uvx esoccer-battle-mcp@latest` (the arguments become just `"esoccer-battle-mcp@latest"`), then
+  restart the client. After that you never have to update by hand. Your local data is kept.
+- Schedule changes arrive without a release and without a restart. The server downloads the block
+  schedule and the era log from the repository every hour, checks them, and reclassifies the stored
+  matches when they changed. A file that fails the check is ignored.
+- Several clients on one computer always use the same schedule: the newest copy is kept in the
+  database, and every server process switches to it while running.
+- `sync_status` shows which schedule revision is in use and when the repository was last checked.
+- The first start after this update reclassifies the stored matches once.
+
 ## v1.0.3 (2026-12-23)
 
 - Schedule update: since 2026-12-08 the Latest league (San Siro) starts turnus 3, 4, 7 and 8 one

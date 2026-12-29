@@ -160,3 +160,13 @@ def test_fetch_schedule_can_be_switched_off(tmp_path, remote, monkeypatch):
     monkeypatch.setenv("ESOCCER_BATTLE_NO_UPDATE_CHECK", "1")
     updates.fetch_schedule(conn, NOW)
     assert db.get_meta(conn, "last_schedule_check") is None and stored_revision(conn, "menetrend.json") is None
+
+
+def test_version_is_the_same_everywhere():
+    """A kiadó workflow a tagot az __init__ verziójához méri, a PyPI a pyproject.toml-ét kapja."""
+    import tomllib
+    from pathlib import Path
+
+    import esoccer_battle_mcp
+    pyproject = tomllib.loads((Path(__file__).parent.parent / "pyproject.toml").read_text(encoding="utf-8"))
+    assert pyproject["project"]["version"] == esoccer_battle_mcp.__version__
